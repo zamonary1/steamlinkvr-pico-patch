@@ -126,6 +126,83 @@ python3 patch.py /путь/SteamLinkVR.apk \
   `adb install исходный.apk`).
 * Конфиг: `--atlas-mode 0 --set-vrsettings` (или `foveationMode = 0`).
 
+## 3.1. Порядок для Pico OS 5.8.x (проверенный)
+
+На этой прошивке работает **только сборка из Pico Store**: в ней `VRLink`
+планирует цикл home→return, без которого рантайм не отдаёт RESUME и приложение
+висит на кольце. В APK из комплекта SteamVR этого кода нет вообще (в его dex у
+`VRLink` нет ни одного `postDelayed`), поэтому патчер теперь **отказывается**
+собирать из него «старую прошивку»:
+
+```
+error: this APK has no home->return cycle in VRLink ...
+       use the build from the Pico Store instead
+```
+
+Шаги с нуля:
+
+```bash
+cd steamlinkvr-patcher
+
+# 1) один раз: забрать системные библиотеки OpenXR со шлема
+python3 patch.py --pull-libs ./pico-libs
+
+# 2) база — APK из Pico Store.
+#    Вариант A: приложение установлено на шлеме и вы его ещё не заменяли
+python3 patch.py --pull-apk --pull-apk-dir ./apk
+#    Вариант B: у вас уже есть файл store-сборки
+#    python3 patch.py ./apk/steamlinkvr-store.apk ...   (см. шаг 3)
+
+# 3) собрать и поставить
+python3 patch.py ./apk/steamlinkvr-installed.apk \
+    --bundle-libs ./pico-libs --patch-runtime \
+    --dex-delay 4000 --atlas-mode 2 --set-vrsettings --install
+```
+
+Что должно быть в выводе (признак, что сборка правильная):
+
+```
+  [T] VRLink;.onCreate              delay 300 -> 4000 ms
+  [R] cave   0x7b16c: flag 0x4048, action 9, manage_state 0x35c08, exit 0x35f98
+applied 7 edit(s)
+```
+
+Если вместо `[T] VRLink;.onCreate …` стоит `skipped: classes.dex` — база не та,
+и на 5.8.x будет вечная загрузка.
+
+Перед заменой приложения сохраните store-APK: после установки нашей сборки
+`--pull-apk` будет забирать уже её.
+
+### Проверка после установки
+
+```bash
+# 1) SteamVR на ПК должен быть запущен: без него клиент тоже висит в загрузке
+pgrep -x vrserver || steam -applaunch 250820
+
+# 2) лог клиента: должно появиться
+adb logcat | grep 'Stream was rendered'
+
+# 3) лог драйвера: нужная строка
+grep 'Stream views' ~/.steam/steam/logs/driver_vrlink.txt | tail -1
+# Stream views 2112x2112, outer 2112x2112 (target square view size 2112,
+# aspect ratio 1.00), atlas 2112x4224, mode 2
+```
+
+### Если у вас более новая версия Steam Link
+
+Ставьте её из Pico Store, затем:
+
+```bash
+python3 patch.py --pull-apk --pull-apk-dir ./apk     # забрать свежую сборку
+python3 patch.py --info ./apk/steamlinkvr-installed.apk   # проверить правила
+python3 patch.py ./apk/steamlinkvr-installed.apk \
+    --bundle-libs ./pico-libs --patch-runtime --atlas-mode 2 --set-vrsettings --install
+```
+
+Проверено на 2.0.25. На новой версии правила ищут символы и форму инструкций, а
+не адреса; если что-то не совпадёт, `--info` и вывод патчера скажут об этом
+прямо, и установка не будет молчаливой поломкой.
+
 ## 4. Проверка
 
 Патчер считается рабочим, потому что его вывод **побайтово** совпадает с
